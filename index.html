@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>미니 메이플 RPG</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #0f172a; color: #f8fafc;
+    font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+  }
+  .app {
+    display: flex; flex-direction: column; width: 100%; height: 100%;
+    max-width: 720px; margin: 0 auto; padding: 8px 8px calc(10px + env(safe-area-inset-bottom));
+  }
+  .hud {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;
+    background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 12px; padding: 7px 10px; font-size: 12px; font-weight: 800;
+  }
+  .stats { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .lv-badge { background: #f59e0b; color: #0f172a; padding: 2px 8px; border-radius: 999px; font-weight: 900; }
+  .hp-wrap { width: 80px; height: 10px; background: #334155; border-radius: 999px; overflow: hidden; display: inline-block; vertical-align: middle; }
+  .hp-bar { height: 100%; background: #ef4444; width: 100%; transition: width 0.12s; }
+  .exp-wrap { width: 65px; height: 8px; background: #334155; border-radius: 999px; overflow: hidden; display: inline-block; vertical-align: middle; }
+  .exp-bar { height: 100%; background: #eab308; width: 0%; transition: width 0.15s; }
+
+  .shop-row {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px;
+  }
+  .sbtn {
+    border: 1px solid rgba(255,255,255,0.15); background: #1e293b; color: #f8fafc;
+    border-radius: 9px; padding: 6px 4px; font-size: 11px; font-weight: 800; cursor: pointer;
+    text-align: center;
+  }
+  .sbtn:active { background: #334155; }
+
+  .stage {
+    position: relative; flex: 1; margin: 7px 0; border-radius: 14px; overflow: hidden;
+    border: 2px solid rgba(255,255,255,0.16); background: #38bdf8;
+  }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+
+  .controls {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .dpad, .acts { display: flex; gap: 6px; }
+  .cbtn {
+    height: 52px; min-width: 52px; padding: 0 12px;
+    border-radius: 14px; border: 1px solid rgba(255,255,255,0.18);
+    background: #1e293b; color: #fff; font-size: 18px; font-weight: 900;
+    display: grid; place-items: center; cursor: pointer; touch-action: none;
+  }
+  .cbtn:active, .cbtn.pressed { background: #3b82f6; }
+  .cbtn.atk { background: #dc2626; font-size: 14px; }
+  .cbtn.sk1 { background: #0284c7; font-size: 13px; }
+  .cbtn.sk2 { background: #9333ea; font-size: 13px; }
+  .cbtn.jmp { background: #16a34a; font-size: 14px; }
+  .tip { font-size: 11px; color: #94a3b8; text-align: center; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <div class="stats">
+      <span class="lv-badge" id="lvLbl">Lv.1</span>
+      <span>HP <span class="hp-wrap"><span class="hp-bar" id="hpBar"></span></span></span>
+      <span>EXP <span class="exp-wrap"><span class="exp-bar" id="expBar"></span></span></span>
+    </div>
+    <div class="stats">
+      <span id="mesoLbl" style="color:#fde047;">💰 0</span>
+      <span id="atkLbl" style="color:#93c5fd;">⚔️ 15</span>
+      <span id="killLbl" style="color:#cbd5e1;">👾 0</span>
+    </div>
+  </div>
+
+  <div class="shop-row">
+    <button type="button" class="sbtn" id="upAtkBtn">⚔️ 무기강화 (100메소)</button>
+    <button type="button" class="sbtn" id="healBtn">🧪 빨간포션 (30메소)</button>
+    <button type="button" class="sbtn" id="bossBtn">🍄 머쉬맘 소환 (0메소)</button>
+  </div>
+
+  <div class="stage">
+    <canvas id="cv"></canvas>
+  </div>
+
+  <div class="controls">
+    <div class="dpad">
+      <button type="button" class="cbtn" id="leftBtn">◀</button>
+      <button type="button" class="cbtn" id="rightBtn">▶</button>
+    </div>
+    <div class="acts">
+      <button type="button" class="cbtn jmp" id="jumpBtn">점프</button>
+      <button type="button" class="cbtn atk" id="atkBtn">베기(Z)</button>
+      <button type="button" class="cbtn sk1" id="sk1Btn">표창(X)</button>
+      <button type="button" class="cbtn sk2" id="sk2Btn">광역(C)</button>
+    </div>
+  </div>
+  <div class="tip">컴터: ←→ 이동 · Space/↑ 점프 · Z 베기 · X 표창 · C 광역기</div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const W = 640, H = 420;
+  cv.width = W; cv.height = H;
+
+  const SAVE_KEY = 'mini_maple_save_v1';
+  let save = { lv: 1, exp: 0, meso: 0, atk: 18, kills: 0 };
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (raw) save = { ...save, ...JSON.parse(raw) };
+  } catch {}
+  const persist = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch {} };
+
+  const maxHp = () => 100 + (save.lv - 1) * 25;
+  const needExp = () => save.lv * 40;
+  const atkCost = () => 60 + (save.atk - 18) * 12;
+
+  const player = {
+    x: 120, y: 300, w: 28, h: 36, vx: 0, vy: 0, dir: 1,
+    hp: maxHp(), onGround: false, atkCd: 0, sk2Cd: 0, hurtCd: 0, swingT: 0
+  };
+
+  const platforms = [
+    { x: 0, y: 370, w: 640, h: 50, ground: true },
+    { x: 60, y: 270, w: 160, h: 16 },
+    { x: 260, y: 205, w: 150, h: 16 },
+    { x: 430, y: 275, w: 160, h: 16 },
+  ];
+
+  const MOB_TYPES = [
+    { name: '슬라임', color: '#4ade80', border: '#15803d', hp: 35, exp: 14, meso: 25, w: 28, h: 24, speed: 45, dmg: 8 },
+    { name: '주황버섯', color: '#fb923c', border: '#c2410c', hp: 65, exp: 25, meso: 45, w: 30, h: 28, speed: 60, dmg: 13 },
+    { name: '리본돼지', color: '#f472b6', border: '#be185d', hp: 110, exp: 42, meso: 75, w: 34, h: 28, speed: 80, dmg: 18 },
+  ];
+
+  let mobs = [];
+  let shots = [];
+  let drops = [];
+  let texts = [];
+  let keys = { left: false, right: false };
+
+  function spawnMob(isBoss = false) {
+    if (isBoss) {
+      mobs.push({
+        name: '머쉬맘', boss: true, color: '#f97316', border: '#7c2d12',
+        x: 480, y: 290, w: 56, h: 52, vx: -55, vy: 0,
+        hp: 360 + save.lv * 60, maxHp: 360 + save.lv * 60,
+        exp: 160, meso: 350, dmg: 26, speed: 65
+      });
+      addText(320, 120, '⚠️ 보스 머쉬맘 등장!', '#fde047', 1.5);
+      return;
+    }
+    const maxTier = save.lv >= 4 ? 3 : (save.lv >= 2 ? 2 : 1);
+    const tpl = MOB_TYPES[Math.floor(Math.random() * maxTier)];
+    const x = 60 + Math.random() * 520;
+    const y = Math.random() < 0.45 ? 160 : 320;
+    mobs.push({
+      ...tpl, boss: false,
+      x, y, vx: (Math.random() < 0.5 ? -1 : 1) * tpl.speed, vy: 0,
+      maxHp: tpl.hp
+    });
+  }
+
+  for (let i = 0; i < 6; i++) spawnMob(false);
+
+  function addText(x, y, txt, color = '#fff', life = 0.85) {
+    texts.push({ x, y, txt, color, life, maxLife: life });
+  }
+
+  function updateHud() {
+    document.getElementById('lvLbl').textContent = `Lv.${save.lv}`;
+    document.getElementById('hpBar').style.width = `${Math.max(0, Math.min(100, (player.hp / maxHp()) * 100))}%`;
+    document.getElementById('expBar').style.width = `${Math.min(100, (save.exp / needExp()) * 100)}%`;
+    document.getElementById('mesoLbl').textContent = `💰 ${save.meso.toLocaleString()}`;
+    document.getElementById('atkLbl').textContent = `⚔️ ${save.atk}`;
+    document.getElementById('killLbl').textContent = `👾 ${save.kills}`;
+    document.getElementById('upAtkBtn').textContent = `⚔️ 무기강화 (${atkCost()}메소)`;
+  }
+
+  function gainExp(val) {
+    save.exp += val;
+    while (save.exp >= needExp()) {
+      save.exp -= needExp();
+      save.lv++;
+      save.atk += 5;
+      player.hp = maxHp();
+      addText(player.x + 14, player.y - 16, `🎉 LEVEL UP! Lv.${save.lv}`, '#fde047', 1.4);
+    }
+    persist();
+    updateHud();
+  }
+
+  function hitMob(m, dmg) {
+    m.hp -= dmg;
+    addText(m.x + m.w / 2, m.y - 6, `-${dmg}`, '#fef08a', 0.7);
+    if (m.hp <= 0) {
+      save.kills++;
+      gainExp(m.exp);
+      drops.push({ x: m.x + m.w / 2, y: m.y + m.h - 10, vy: -180, val: m.meso });
+      addText(m.x + m.w / 2, m.y - 22, `+${m.exp} EXP`, '#93c5fd', 0.9);
+      mobs = mobs.filter(x => x !== m);
+      if (mobs.filter(x => !x.boss).length < 6) spawnMob(false);
+    }
+  }
+
+  function doJump() {
+    if (player.onGround) {
+      player.vy = -440;
+      player.onGround = false;
+    }
+  }
+
+  function doMelee() {
+    if (player.atkCd > 0) return;
+    player.atkCd = 0.28;
+    player.swingT = 0.16;
+    const rx = player.dir > 0 ? player.x + player.w : player.x - 44;
+    const rw = 44;
+    for (const m of [...mobs]) {
+      if (m.x + m.w > rx && m.x < rx + rw && m.y + m.h > player.y - 8 && m.y < player.y + player.h + 8) {
+        const crit = Math.random() < 0.22;
+        const dmg = Math.round(save.atk * (crit ? 1.6 : 1) * (0.9 + Math.random() * 0.2));
+        hitMob(m, dmg);
+        m.vx = player.dir * 80;
+      }
+    }
+  }
+
+  function doStar() {
+    if (player.atkCd > 0) return;
+    player.atkCd = 0.25;
+    shots.push({
+      x: player.x + player.w / 2, y: player.y + 14,
+      vx: player.dir * 420, r: 6, dmg: Math.round(save.atk * 0.85), life: 1.2
+    });
+  }
+
+  function doSkill2() {
+    if (player.sk2Cd > 0) {
+      addText(player.x + 14, player.y - 10, '쿨타임!', '#cbd5e1', 0.5);
+      return;
+    }
+    player.sk2Cd = 2.5;
+    player.swingT = 0.28;
+    addText(player.x + 14, player.y - 20, '⚡ 메가 슬래시!', '#e879f9', 0.9);
+    for (const m of [...mobs]) {
+      const dx = (m.x + m.w / 2) - (player.x + player.w / 2);
+      const dy = (m.y + m.h / 2) - (player.y + player.h / 2);
+      if (Math.hypot(dx, dy) <= 135) {
+        hitMob(m, Math.round(save.atk * 2.2));
+        m.vy = -180;
+      }
+    }
+  }
+
+  let lastT = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.032, (now - lastT) / 1000);
+    lastT = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(tick);
+  }
+
+  function update(dt) {
+    if (player.atkCd > 0) player.atkCd -= dt;
+    if (player.sk2Cd > 0) player.sk2Cd -= dt;
+    if (player.hurtCd > 0) player.hurtCd -= dt;
+    if (player.swingT > 0) player.swingT -= dt;
+
+    if (keys.left && !keys.right) { player.vx = -210; player.dir = -1; }
+    else if (keys.right && !keys.left) { player.vx = 210; player.dir = 1; }
+    else player.vx *= 0.75;
+
+    player.x += player.vx * dt;
+    if (player.x < 0) player.x = 0;
+    if (player.x + player.w > W) player.x = W - player.w;
+
+    const prevB = player.y + player.h;
+    player.vy += 1050 * dt;
+    player.y += player.vy * dt;
+    player.onGround = false;
+
+    for (const p of platforms) {
+      if (player.vy >= 0 && prevB <= p.y + 10 && player.y + player.h >= p.y &&
+          player.x + player.w > p.x && player.x < p.x + p.w) {
+        player.y = p.y - player.h;
+        player.vy = 0;
+        player.onGround = true;
+      }
+    }
+
+    // Shots
+    for (const s of [...shots]) {
+      s.x += s.vx * dt;
+      s.life -= dt;
+      let hit = false;
+      for (const m of [...mobs]) {
+        if (s.x + s.r > m.x && s.x - s.r < m.x + m.w && s.y + s.r > m.y && s.y - s.r < m.y + m.h) {
+          hitMob(m, s.dmg);
+          hit = true;
+          break;
+        }
+      }
+      if (hit || s.life <= 0 || s.x < 0 || s.x > W) shots = shots.filter(x => x !== s);
+    }
+
+    // Mobs
+    for (const m of mobs) {
+      m.vy += 900 * dt;
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      if (m.x < 10) { m.x = 10; m.vx = Math.abs(m.speed); }
+      if (m.x + m.w > W - 10) { m.x = W - 10 - m.w; m.vx = -Math.abs(m.speed); }
+
+      for (const p of platforms) {
+        if (m.vy >= 0 && m.y + m.h >= p.y && m.y + m.h - m.vy * dt <= p.y + 10 &&
+            m.x + m.w > p.x && m.x < p.x + p.w) {
+          m.y = p.y - m.h;
+          m.vy = 0;
+        }
+      }
+
+      if (m.boss && Math.random() < 0.015) m.vy = -300;
+
+      // Player collision
+      if (player.hurtCd <= 0 &&
+          player.x + player.w > m.x && player.x < m.x + m.w &&
+          player.y + player.h > m.y && player.y < m.y + m.h) {
+        player.hp -= m.dmg;
+        player.hurtCd = 0.8;
+        player.vy = -220;
+        addText(player.x + 14, player.y - 10, `-${m.dmg}`, '#f87171', 0.7);
+        if (player.hp <= 0) {
+          player.hp = maxHp();
+          player.x = 120; player.y = 200;
+          addText(320, 180, '마을에서 부활!', '#fff', 1.2);
+        }
+        updateHud();
+      }
+    }
+
+    // Drops
+    for (const d of [...drops]) {
+      d.vy += 800 * dt;
+      d.y += d.vy * dt;
+      if (d.y > 356) { d.y = 356; d.vy = 0; }
+      if (Math.hypot((player.x + player.w/2) - d.x, (player.y + player.h/2) - d.y) < 34) {
+        save.meso += d.val;
+        addText(d.x, d.y - 10, `+${d.val} 메소`, '#fde047', 0.8);
+        drops = drops.filter(x => x !== d);
+        persist();
+        updateHud();
+      }
+    }
+
+    for (const t of [...texts]) {
+      t.y -= 26 * dt;
+      t.life -= dt;
+      if (t.life <= 0) texts = texts.filter(x => x !== t);
+    }
+  }
+
+  function draw() {
+    // Sky gradient
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#38bdf8');
+    sky.addColorStop(1, '#bae6fd');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    // Clouds
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    [90, 290, 500].forEach((cx, i) => {
+      ctx.beginPath();
+      ctx.arc(cx, 65 + i * 14, 24, 0, Math.PI * 2);
+      ctx.arc(cx + 22, 65 + i * 14, 28, 0, Math.PI * 2);
+      ctx.arc(cx + 46, 65 + i * 14, 22, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Platforms
+    for (const p of platforms) {
+      if (p.ground) {
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(p.x, p.y, p.w, 12);
+      } else {
+        ctx.fillStyle = '#92400e';
+        ctx.beginPath();
+        ctx.roundRect(p.x, p.y, p.w, p.h, 6);
+        ctx.fill();
+        ctx.fillStyle = '#4ade80';
+        ctx.fillRect(p.x, p.y, p.w, 6);
+      }
+    }
+
+    // Drops (meso coins)
+    for (const d of drops) {
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#a16207';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, 8, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    }
+
+    // Mobs
+    for (const m of mobs) {
+      ctx.fillStyle = m.color;
+      ctx.strokeStyle = m.border;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(m.x, m.y, m.w, m.h, m.boss ? 16 : 10);
+      ctx.fill(); ctx.stroke();
+
+      // Eyes
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(m.x + m.w * 0.28, m.y + m.h * 0.35, 4, 5);
+      ctx.fillRect(m.x + m.w * 0.65, m.y + m.h * 0.35, 4, 5);
+
+      // HP bar
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(m.x, m.y - 8, m.w, 5);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(m.x, m.y - 8, m.w * Math.max(0, m.hp / m.maxHp), 5);
+    }
+
+    // Shots
+    for (const s of shots) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    }
+
+    // Player
+    if (player.hurtCd <= 0 || Math.floor(player.hurtCd * 15) % 2 === 0) {
+      ctx.fillStyle = '#3b82f6';
+      ctx.beginPath();
+      ctx.roundRect(player.x, player.y + 12, player.w, player.h - 12, 6);
+      ctx.fill();
+      // Head
+      ctx.fillStyle = '#fed7aa';
+      ctx.beginPath();
+      ctx.arc(player.x + player.w / 2, player.y + 10, 10, 0, Math.PI * 2);
+      ctx.fill();
+      // Eyes
+      ctx.fillStyle = '#0f172a';
+      const ex = player.dir > 0 ? player.x + 17 : player.x + 7;
+      ctx.fillRect(ex, player.y + 8, 3, 4);
+      // Sword swing
+      if (player.swingT > 0) {
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        const sx = player.dir > 0 ? player.x + player.w : player.x;
+        ctx.arc(sx, player.y + 18, 30, player.dir > 0 ? -0.9 : 2.2, player.dir > 0 ? 0.9 : 4.0);
+        ctx.stroke();
+      }
+    }
+
+    // Floating texts
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'center';
+    for (const t of texts) {
+      ctx.globalAlpha = Math.max(0, t.life / t.maxLife);
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.txt, t.x, t.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Controls
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') keys.left = true;
+    if (e.key === 'ArrowRight') keys.right = true;
+    if (e.key === ' ' || e.key === 'ArrowUp') { e.preventDefault(); doJump(); }
+    if (e.key === 'z' || e.key === 'Z') doMelee();
+    if (e.key === 'x' || e.key === 'X') doStar();
+    if (e.key === 'c' || e.key === 'C') doSkill2();
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'ArrowLeft') keys.left = false;
+    if (e.key === 'ArrowRight') keys.right = false;
+  });
+
+  const bindHold = (id, side) => {
+    const el = document.getElementById(id);
+    const on = (e) => { e.preventDefault(); keys[side] = true; el.classList.add('pressed'); };
+    const off = (e) => { e.preventDefault(); keys[side] = false; el.classList.remove('pressed'); };
+    el.addEventListener('pointerdown', on);
+    el.addEventListener('pointerup', off);
+    el.addEventListener('pointercancel', off);
+    el.addEventListener('pointerleave', off);
+  };
+  bindHold('leftBtn', 'left');
+  bindHold('rightBtn', 'right');
+
+  document.getElementById('jumpBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); doJump(); });
+  document.getElementById('atkBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); doMelee(); });
+  document.getElementById('sk1Btn').addEventListener('pointerdown', (e) => { e.preventDefault(); doStar(); });
+  document.getElementById('sk2Btn').addEventListener('pointerdown', (e) => { e.preventDefault(); doSkill2(); });
+
+  document.getElementById('upAtkBtn').addEventListener('click', () => {
+    const c = atkCost();
+    if (save.meso < c) { addText(player.x + 14, player.y - 10, '메소 부족!', '#f87171', 0.7); return; }
+    save.meso -= c;
+    save.atk += 7;
+    addText(player.x + 14, player.y - 16, '⚔️ 무기 강화 성공!', '#93c5fd', 1.0);
+    persist(); updateHud();
+  });
+  document.getElementById('healBtn').addEventListener('click', () => {
+    if (save.meso < 30) { addText(player.x + 14, player.y - 10, '메소 부족!', '#f87171', 0.7); return; }
+    save.meso -= 30;
+    player.hp = maxHp();
+    addText(player.x + 14, player.y - 16, '🧪 체력 100% 회복!', '#4ade80', 0.9);
+    persist(); updateHud();
+  });
+  document.getElementById('bossBtn').addEventListener('click', () => {
+    if (mobs.some(m => m.boss)) { addText(320, 120, '이미 머쉬맘이 있어!', '#fde047', 0.8); return; }
+    spawnMob(true);
+  });
+
+  updateHud();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
